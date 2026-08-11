@@ -1,7 +1,7 @@
 /**
  * 风水找房 - 主应用逻辑
  * 负责：应用初始化、全局状态管理、地图 Key 管理、事件总线、模块协调
- * 版本：V1.0
+ * 版本：V2.16
  */
 
 // ==================== 核清理：在一切代码执行前清除旧版本残留 ====================
@@ -21,7 +21,7 @@
 
 // ==================== 版本守卫：数字比较，确保只运行最高版本 ====================
 (function() {
-  var MY_VERSION = 24;
+  var MY_VERSION = 42;
   var currentVersion = window._FengShuiAppVersionNum || 0;
 
   if (currentVersion >= MY_VERSION) {
@@ -290,11 +290,18 @@ async function loadMap(key) {
     await loadAMapAPI(key);
     AppState.apiKey = key;
 
-    // 初始化地图实例
+    // 初始化地图实例（纯 3D 模式）
     const map = new AMap.Map('map-container', {
-      center: [113.95, 22.55], // 默认深圳中心（避免每次手动从北京拖过来）
-      zoom: 12,
+      center: [113.95, 22.55], // 默认深圳中心
+      zoom: 15,
+      viewMode: '3D',
+      pitch: 65,
+      rotation: 0,
+      showBuildingBlock: true,
+      buildingAnimation: true,
+      features: ['bg', 'road', 'building', 'point'],
       mapStyle: 'amap://styles/light',
+      rotateEnable: true,
       resizeEnable: true,
       touchZoom: true,
       dragEnable: true,
@@ -305,6 +312,15 @@ async function loadMap(key) {
     });
 
     AppState.map = map;
+
+    // 显式设置 3D 视角（确保 pitch 生效，必须 setViewMode 后再 setPitch）
+    try {
+      map.setViewMode('3D');
+      map.setPitch(65);
+      map.setRotation(0);
+    } catch (e) {
+      console.warn('[App] setPitch 失败:', e);
+    }
 
     // 初始化鼠标绘制工具
     AppState.mouseTool = new AMap.MouseTool(map);
@@ -319,9 +335,14 @@ async function loadMap(key) {
     updateHeaderStatus('connected', '地图已就绪');
     updateFooter({
       coords: '113.95, 22.55',
-      zoom: '12',
+      zoom: String(map.getZoom()),
       engine: '已初始化'
     });
+
+    // 初始化罗盘组件
+    if (window.FengShuiCompass && window.FengShuiCompass.init) {
+      window.FengShuiCompass.init(map);
+    }
 
     // 发布地图就绪事件
     EventBus.emit('map:ready', { map: map });
@@ -459,42 +480,17 @@ function initCollapsible() {
   });
 }
 
-// ==================== 操作按钮 ====================
+// ==================== 帮助按钮 ====================
 
 /**
- * 初始化操作按钮事件
+ * 初始化帮助按钮
  */
-function initActionButtons() {
-  const btnDraw = document.getElementById('btn-draw');
-  const btnClear = document.getElementById('btn-clear');
-  const btnSearch = document.getElementById('btn-search');
-
-  // 圈选按钮
-  if (btnDraw) {
-    btnDraw.addEventListener('click', () => {
-      if (!AppState.map) {
-        alert('请先配置 API Key 加载地图');
-        return;
-      }
-      EventBus.emit('draw:start', {});
-    });
-  }
-
-  // 清除按钮
-  if (btnClear) {
-    btnClear.addEventListener('click', () => {
-      EventBus.emit('clear:all', {});
-    });
-  }
-
-  // 搜索按钮
-  if (btnSearch) {
-    btnSearch.addEventListener('click', () => {
-      if (!AppState.selectedPolygon) {
-        alert('请先在地图上圈选一个区域');
-        return;
-      }
-      EventBus.emit('search:start', { polygon: AppState.selectedPolygon });
+function initHelpButton() {
+  const btnHelp = document.getElementById('btn-help');
+  if (btnHelp) {
+    btnHelp.addEventListener('click', () => {
+      document.getElementById('help-section').classList.toggle('hidden');
+      document.getElementById('community-section').classList.add('hidden');
     });
   }
 }
@@ -1013,8 +1009,24 @@ function centerMapAndDraw(lng, lat, name) {
 
   AppState.searchCenter = [lng, lat];
 
-  // 地图平滑飞入
-  map.setZoomAndCenter(15, [lng, lat]);
+  // 地图跳转：setZoomAndCenter + 多层 pitch 确认
+  try {
+    try { map.setViewMode('3D'); } catch(e) {}
+    map.setZoomAndCenter(15, new AMap.LngLat(lng, lat));
+    try { map.setPitch(65); map.setRotation(0); } catch(e) {}
+    var _fixPitch = function() {
+      try {
+        if (!AppState.map) return;
+        AppState.map.setPitch(65);
+        AppState.map.setRotation(0);
+      } catch(e) {}
+    };
+    setTimeout(_fixPitch, 150);
+    setTimeout(_fixPitch, 400);
+    setTimeout(_fixPitch, 800);
+  } catch (e) {
+    console.warn('[centerMapAndDraw] 跳转失败:', e);
+  }
 
   // 绘制半径圆
   drawSearchCircle([lng, lat], AppState.searchRadius);
@@ -1185,12 +1197,13 @@ function renderCommunityList(communities) {
     const scoreClass = getScoreClass(score);
     const isSelected = AppState.selectedCommunity &&
       (AppState.selectedCommunity.id === community.id || AppState.selectedCommunity.name === community.name);
+    // 用社区唯一标识（name+lng+lat）代替 index，解决筛选后索引不匹配的问题
+    const commKey = encodeURIComponent(community.name + '|' + (community.lng || 0) + '|' + (community.lat || 0));
 
     html += `
       <div class="community-card ${isSelected ? 'selected' : ''}"
-           data-index="${index}"
-           data-id="${community.id || ''}"
-           onclick="window.FengShuiApp.selectCommunity(${index})">
+           data-community-key="${commKey}"
+           onclick="window.FengShuiApp.selectCommunityByKey('${commKey}')">
         <div class="community-card-header">
           <span class="community-card-name">${escapeHtml(community.name || '未知小区')}</span>
           <span class="score-badge ${scoreClass}">${score}</span>
@@ -1200,6 +1213,11 @@ function renderCommunityList(communities) {
           <div class="community-card-tags">
             ${renderTags(community)}
           </div>
+          <button class="btn-fav-star ${window.FavoritesManager && window.FavoritesManager.isFavorited(community) ? 'btn-fav-star--active' : ''}"
+            title="${window.FavoritesManager && window.FavoritesManager.isFavorited(community) ? '取消收藏' : '添加到收藏夹'}"
+            onclick="event.stopPropagation(); window.FengShuiApp.toggleFavoriteByKey('${commKey}')">
+            ${window.FavoritesManager && window.FavoritesManager.isFavorited(community) ? '★' : '☆'}
+          </button>
         </div>
       </div>`;
   });
@@ -1215,7 +1233,14 @@ function renderCommunityList(communities) {
 function renderTags(community) {
   const tags = [];
   if (community.type) tags.push(community.type);
-  if (community.distance) tags.push(community.distance + 'm');
+  // 距离：优先使用 km 显示，回退到 m 显示
+  if (community.distanceKm != null) {
+    tags.push(community.distanceKm.toFixed(1) + 'km');
+  } else if (community.distance != null) {
+    // 兼容旧数据（以米为单位）
+    var distKm = community.distance / 1000;
+    tags.push(distKm.toFixed(1) + 'km');
+  }
 
   // 显示评估后的动气局和收气方标签
   const evalData = getCommunityEvaluation(community);
@@ -1394,12 +1419,6 @@ const EvaluationUI = {
       }
     });
 
-    // 绑定评估按钮
-    const btnEvaluate = document.getElementById('btn-evaluate');
-    if (btnEvaluate) {
-      btnEvaluate.addEventListener('click', () => this.evaluate());
-    }
-
     // 绑定返回列表按钮
     const btnBack = document.getElementById('eval-back-btn');
     if (btnBack) {
@@ -1410,26 +1429,62 @@ const EvaluationUI = {
   },
 
   /**
-   * 选择小区 → 显示手动输入面板
+   * 选择小区 → 地图飞到小区位置，罗盘可分析朝向
+   * （不显示风水评估报告，不宣扬风水知识）
    * @param {Object} community - 小区数据
    */
   selectCommunity(community) {
     if (!community) return;
     this.current = community;
 
-    // 显示手动输入面板，隐藏其他面板
-    document.getElementById('manual-input-section').classList.remove('hidden');
-    document.getElementById('community-section').classList.add('hidden');
-    document.getElementById('evaluation-section').classList.add('hidden');
+    // 1. 地图飞到小区位置（setZoomAndCenter + 多层 pitch 确认）
+    const map = AppState.map;
+    var self = this;
+    if (map && community.lng != null && community.lat != null) {
+      try {
+        try { map.setViewMode('3D'); } catch(e) {}
+        map.setZoomAndCenter(18, new AMap.LngLat(community.lng, community.lat));
+        try { map.setPitch(65); map.setRotation(0); } catch(e) {}
+        var _fixPitch = function() {
+          try {
+            if (!AppState.map) return;
+            AppState.map.setPitch(65);
+            AppState.map.setRotation(0);
+          } catch(e) {}
+        };
+        setTimeout(_fixPitch, 150);
+        setTimeout(_fixPitch, 400);
+        setTimeout(_fixPitch, 800);
+      } catch (e) {
+        console.warn('[EvaluationUI] 地图定位失败:', e);
+      }
+    }
 
-    // 在地图上高亮选中小区（通过事件通知 MapSearch）
+    // 2. 保持小区列表可见，只高亮选中项（不隐藏列表，不显示评估报告）
+    // 重新渲染列表以更新选中状态
+    window.FengShuiApp.renderCommunityList(AppState.communities);
+
+    // 3. 在地图上高亮选中小区
     window.FengShuiApp.events.emit('evaluation:select', { community: community });
 
-    console.log('[EvaluationUI] 已选择小区:', community.name);
+    // 4. 罗盘移到小区位置（延迟等地图动画完成，确保像素坐标准确）
+    if (window.FengShuiCompass && window.FengShuiCompass.lockToCommunity) {
+      var self = this;
+      setTimeout(function() {
+        try {
+          window.FengShuiCompass.lockToCommunity(self.current);
+        } catch (e) {
+          console.error('[EvaluationUI] 罗盘定位失败:', e);
+        }
+      }, 900); // 等二次定位完成后再移罗盘
+    }
+
+    console.log('[EvaluationUI] 已选择小区:', community.name, '，地图已定位，罗盘已就位');
   },
 
   /**
    * 执行风水评估
+   * 优先使用实时 API 分析，失败时回退到自动评估数据
    */
   async evaluate() {
     if (!this.current) {
@@ -1444,30 +1499,33 @@ const EvaluationUI = {
     }
 
     try {
-      // 1. 收集手动输入数据
-      const doorDirection = parseFloat(document.getElementById('input-door-direction').value) || null;
-      const moveYear = parseInt(document.getElementById('input-move-year').value) || null;
-      const zodiac = document.getElementById('input-zodiac').value || null;
-      const industry = document.getElementById('input-industry').value || null;
-      const familyZodiacRaw = document.getElementById('input-family-zodiac').value || '';
+      // 1. 使用默认参数（门朝向由罗盘视觉判断，不再手动输入）
+      const doorDirection = null;
+      const moveYear = null;
+      const zodiac = null;
+      const industry = null;
+      const familyZodiacRaw = '';
 
-      // 2. 调用周边分析
-      const surrounding = await window.SurroundingAnalysis.analyzeCommunity(
-        this.current,
-        window.FengShuiApp.state.apiKey,
-        doorDirection
-      );
-
-      // 如果周边分析失败，使用默认空数据
-      if (!surrounding) {
-        throw new Error('周边环境分析失败，请检查 API Key 和网络连接');
+      // 2. 调用周边分析（可能因 API Key 权限不足而失败）
+      let surrounding = null;
+      try {
+        surrounding = await window.SurroundingAnalysis.analyzeCommunity(
+          this.current,
+          window.FengShuiApp.state.apiKey,
+          doorDirection
+        );
+      } catch (apiErr) {
+        console.warn('[EvaluationUI] 周边分析 API 调用失败，将使用自动评估数据:', apiErr.message);
       }
 
-      // 3. 构建评估数据
+      // 3. 如果周边分析失败，使用自动评估数据
+      if (!surrounding) {
+        console.log('[EvaluationUI] 使用自动评估数据作为报告来源');
+        this._showAutoEvalReport();
+        return;
+      }
 
       // 3a. 转换 buildingAnalysis 为 determineLayoutType 期望的格式
-      // buildingAnalysis: { leftBuildings: [...], rightBuildings: [...], dragonTiger: {...} }
-      // determineLayoutType 期望: { leftBuilding: {height, distance}, rightBuilding: {height, distance}, frontOpen, backSolid, targetHeight }
       const ba = surrounding.buildingAnalysis || {};
       const dragonTiger = ba.dragonTiger || {};
       const layoutInput = {
@@ -1482,7 +1540,7 @@ const EvaluationUI = {
         targetHeight: 20 // 默认中等高度
       };
 
-      // 3b. 收集 shaQiDetections（确保包含 scorePenalty 和 name 字段）
+      // 3b. 收集 shaQiDetections
       const shaQiDetections = [];
       const rules = window.FengShuiEngine.rules;
       const penaltyMap = {};
@@ -1492,7 +1550,6 @@ const EvaluationUI = {
         });
       }
 
-      // 道路煞气
       if (surrounding.roadAnalysis && surrounding.roadAnalysis.shaQiDetails) {
         surrounding.roadAnalysis.shaQiDetails.forEach(s => {
           const penaltyInfo = penaltyMap[s.type] || { score: -10, name: s.type };
@@ -1505,7 +1562,6 @@ const EvaluationUI = {
         });
       }
 
-      // 水资源分析：正神方见水为凶
       if (surrounding.waterAnalysis) {
         const wa = surrounding.waterAnalysis;
         if (wa.zeroPositiveCheck && wa.zeroPositiveCheck.positiveGodWater) {
@@ -1516,10 +1572,8 @@ const EvaluationUI = {
             severity: 'high'
           });
         }
-        // 零神方见水为吉（加分项，不加到 shaQiDetections）
       }
 
-      // 白虎过堂
       if (dragonTiger.hasBaiHuGuoTang) {
         shaQiDetections.push({
           type: 'baiHuGuoTang',
@@ -1547,7 +1601,6 @@ const EvaluationUI = {
       if (doorDirection && evalData.zeroPositiveCheck && evalData.zeroPositiveCheck.type === 'zeroGod') {
         evalData.bonuses.push({ id: 'chengMenJue', name: '城门诀符合', score: 5 });
       }
-      // 零神方见水为吉
       if (surrounding.waterAnalysis && surrounding.waterAnalysis.zeroPositiveCheck
           && surrounding.waterAnalysis.zeroPositiveCheck.zeroGodWater) {
         evalData.bonuses.push({ id: 'zeroGodWater', name: '零神方见水（旺财）', score: 10 });
@@ -1578,7 +1631,6 @@ const EvaluationUI = {
       this.current.evaluation = result;
       this.current.evaluated = true;
 
-      // 保存到 AppState
       if (!window.FengShuiApp.state.evaluations) {
         window.FengShuiApp.state.evaluations = {};
       }
@@ -1597,14 +1649,76 @@ const EvaluationUI = {
       });
 
     } catch (err) {
-      console.error('[EvaluationUI] 评估失败:', err);
-      alert('评估失败：' + (err.message || '未知错误，请检查网络连接和 API Key'));
+      console.error('[EvaluationUI] 评估失败，回退到自动评估:', err);
+      this._showAutoEvalReport();
     } finally {
       if (btnEvaluate) {
         btnEvaluate.disabled = false;
         btnEvaluate.textContent = '🔮 开始风水评估';
       }
     }
+  },
+
+  /**
+   * 使用自动评估数据显示报告（API 不可用时的回退方案）
+   */
+  _showAutoEvalReport() {
+    const community = this.current;
+    if (!community) return;
+
+    // 确保有自动评估数据
+    const existingEval = getCommunityEvaluation(community);
+    let result;
+    if (existingEval) {
+      result = existingEval;
+    } else {
+      // 即时生成一个基础评估
+      result = {
+        totalScore: 65,
+        baseScore: 65,
+        totalBonuses: 0,
+        totalPenalties: 0,
+        bonuses: [],
+        penalties: [],
+        level: 'API 数据不可用，显示基础评分',
+        color: 'yellow',
+        cssClass: 'neutral',
+        breakdown: '',
+        summary: '周边环境数据暂不可用（API Key 可能未开通 Web 服务权限）。请实地考察确认门朝向、周边道路、水体等环境因素。',
+        layoutType: { type: 'unknown', name: '待实地确认', baseScore: 65, description: '地图数据不足以判断动气局类型' },
+        zeroPositiveCheck: { type: 'neutral', trigram: '--', direction: '--' },
+        houseInfo: {
+          name: community.name,
+          address: community.address || '',
+          lng: community.lng,
+          lat: community.lat
+        },
+        evaluatedAt: new Date().toISOString(),
+        isFallback: true
+      };
+    }
+
+    // 保存到 community 对象
+    community.score = result.totalScore;
+    community.scoreLevel = result.cssClass || 'neutral';
+    community.evaluation = result;
+    community.evaluated = true;
+
+    if (!window.FengShuiApp.state.evaluations) {
+      window.FengShuiApp.state.evaluations = {};
+    }
+    window.FengShuiApp.state.evaluations[community.id || community.name] = result;
+
+    // 更新标记颜色
+    this._updateMarkerColor(result.cssClass || 'neutral');
+
+    // 显示报告
+    this.showReport(result);
+
+    window.FengShuiApp.events.emit('evaluation:complete', {
+      community: community,
+      result: result
+    });
   },
 
   /**
@@ -1638,7 +1752,6 @@ const EvaluationUI = {
    * @param {Object} result - 评估结果
    */
   showReport(result) {
-    document.getElementById('manual-input-section').classList.add('hidden');
     document.getElementById('evaluation-section').classList.remove('hidden');
 
     const content = document.getElementById('evaluation-content');
@@ -1755,13 +1868,11 @@ const EvaluationUI = {
   },
 
   /**
-   * 返回小区列表
+   * 返回小区列表（取消选中）
    */
   goBackToList() {
-    document.getElementById('evaluation-section').classList.add('hidden');
-    document.getElementById('manual-input-section').classList.add('hidden');
-    document.getElementById('community-section').classList.remove('hidden');
     this.current = null;
+    AppState.selectedCommunity = null;
     window.FengShuiApp.renderCommunityList(window.FengShuiApp.state.communities);
   }
 };
@@ -1909,8 +2020,8 @@ async function initApp() {
   // 初始化 API Key 配置区
   initApiKeySection();
 
-  // 初始化操作按钮
-  initActionButtons();
+  // 初始化帮助按钮事件
+  initHelpButton();
 
   // 初始化筛选条件
   initFilters();
@@ -1938,14 +2049,7 @@ async function initApp() {
   // 初始化评估报告面板
   initReportPanel();
 
-  // 帮助面板
-  document.getElementById('btn-help').addEventListener('click', () => {
-    document.getElementById('help-section').classList.toggle('hidden');
-    document.getElementById('community-section').classList.add('hidden');
-    document.getElementById('evaluation-section').classList.add('hidden');
-    document.getElementById('manual-input-section').classList.add('hidden');
-  });
-
+  // 帮助关闭按钮
   document.getElementById('help-close-btn').addEventListener('click', () => {
     document.getElementById('help-section').classList.add('hidden');
     document.getElementById('community-section').classList.remove('hidden');
@@ -1953,6 +2057,11 @@ async function initApp() {
 
   // 初始化评估流程管理器
   EvaluationUI.init();
+
+  // 初始化收藏夹
+  if (window.FavoritesUI && window.FavoritesUI.init) {
+    window.FavoritesUI.init();
+  }
 
   // 自动加载 Key（优先使用已保存的，否则使用默认 Key）
   const savedKey = storageGet('apiKey', '');
@@ -2000,12 +2109,122 @@ window.FengShuiApp = {
     EventBus.emit('community:select', { community: community, index: index });
   },
 
+  /**
+   * 通过唯一标识（name|lng|lat）选择小区，解决筛选后 index 错位问题
+   * 直接执行地图跳转（不依赖事件链，确保可靠性）
+   */
+  selectCommunityByKey: function(commKey) {
+    const decoded = decodeURIComponent(commKey);
+    const parts = decoded.split('|');
+    const name = parts[0];
+    const lng = parseFloat(parts[1]);
+    const lat = parseFloat(parts[2]);
+    const community = AppState.communities.find(function(c) {
+      return c.name === name && Math.abs((c.lng || 0) - lng) < 0.0001 && Math.abs((c.lat || 0) - lat) < 0.0001;
+    });
+    if (!community) {
+      console.warn('[selectCommunityByKey] 未找到小区:', name);
+      showToast('未找到该小区数据', 'warning', 3000);
+      return;
+    }
+
+    console.log('[selectCommunityByKey] 选中小区:', community.name, '坐标:', community.lng, community.lat);
+
+    const index = AppState.communities.indexOf(community);
+    AppState.selectedCommunity = community;
+
+    // 直接执行地图跳转（不依赖事件链）
+    var map = AppState.map;
+    if (!map) {
+      console.warn('[selectCommunityByKey] 地图实例不存在');
+      showToast('地图尚未加载完成，请稍候再试', 'warning', 3000);
+      return;
+    }
+
+    var clng = community.lng;
+    var clat = community.lat;
+    if (clng == null || clat == null || isNaN(clng) || isNaN(clat)) {
+      console.warn('[selectCommunityByKey] 坐标无效:', clng, clat);
+      showToast('该小区坐标数据无效', 'error', 3000);
+      return;
+    }
+
+    // 地图跳转：setZoomAndCenter 一步到位 + 多层 pitch 确认（AMap 2.0 会重置 pitch）
+    try {
+      console.log('[selectCommunityByKey] 地图跳转到:', clng, clat);
+
+      // 强制 3D 模式
+      try { map.setViewMode('3D'); } catch(e) {}
+
+      // setZoomAndCenter 一步跳到目标位置（高德 2.0 推荐方式）
+      map.setZoomAndCenter(18, new AMap.LngLat(clng, clat));
+
+      // 同步设置 pitch（可能在渲染前生效）
+      try { map.setPitch(65); map.setRotation(0); } catch(e) {}
+
+      // 多层延迟确认 pitch（setZoomAndCenter 动画完成后会重置 pitch 为 0）
+      var _fixPitch = function() {
+        try {
+          if (!AppState.map) return;
+          AppState.map.setPitch(65);
+          AppState.map.setRotation(0);
+        } catch(e) {}
+      };
+      setTimeout(_fixPitch, 150);
+      setTimeout(_fixPitch, 400);
+      setTimeout(_fixPitch, 800);
+      setTimeout(_fixPitch, 1500);
+
+      showToast('地图已定位到「' + community.name.slice(0, 15) + '」', 'success', 2000);
+    } catch (e) {
+      console.error('[selectCommunityByKey] 地图跳转异常:', e);
+      showToast('地图跳转失败，请重试', 'error', 3000);
+    }
+
+    // 更新列表
+    renderCommunityList(AppState.communities);
+
+    // 发布选中事件（供收藏夹等模块更新UI，但不触发 EvaluationUI 的重复地图跳转）
+    EventBus.emit('community:highlight', { community: community, index: index });
+
+    // 直接触发罗盘定位（延迟等地图动画完成）
+    if (window.FengShuiCompass && window.FengShuiCompass.lockToCommunity) {
+      var comm = community;
+      setTimeout(function() {
+        try {
+          window.FengShuiCompass.lockToCommunity(comm);
+        } catch (e) {
+          console.error('[selectCommunityByKey] 罗盘定位失败:', e);
+        }
+      }, 1000);
+    }
+  },
+
+  /**
+   * 通过唯一标识切换收藏
+   */
+  toggleFavoriteByKey: function(commKey) {
+    const decoded = decodeURIComponent(commKey);
+    const parts = decoded.split('|');
+    const name = parts[0];
+    const lng = parseFloat(parts[1]);
+    const lat = parseFloat(parts[2]);
+    const community = AppState.communities.find(function(c) {
+      return c.name === name && Math.abs((c.lng || 0) - lng) < 0.0001 && Math.abs((c.lat || 0) - lat) < 0.0001;
+    });
+    if (community && window.FavoritesUI && window.FavoritesUI.toggleFavorite) {
+      window.FavoritesUI.toggleFavorite(community);
+    }
+  },
+
   // 评估报告
   showReport: showReport,
   hideReport: hideReport,
 
   // 评估流程
   EvaluationUI: EvaluationUI,
+  FavoritesUI: window.FavoritesUI,
+  FavoritesManager: window.FavoritesManager,
   evaluateHouse: function() {
     return EvaluationUI.evaluate();
   },

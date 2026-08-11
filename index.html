@@ -83,31 +83,11 @@
         </div>
       </section>
 
-      <!-- 操作按钮区（高级圈选） -->
+      <!-- 帮助按钮 -->
       <section id="action-section" class="panel-section">
-        <div class="section-header collapsible" data-target="action-content">
-          <h3>✏️ 高级圈选（自定义多边形）</h3>
-          <span class="collapse-icon collapsed">▼</span>
-        </div>
-        <div id="action-content" class="section-content" style="display:none">
-          <div class="action-buttons">
-            <button id="btn-draw" class="btn btn-secondary" title="在地图上圈选目标区域">
-              <span class="btn-icon">✏️</span> 圈选区域
-            </button>
-            <button id="btn-clear" class="btn btn-secondary" title="清除所有圈选和搜索结果">
-              <span class="btn-icon">🗑️</span> 清除
-            </button>
-            <button id="btn-search" class="btn btn-success" title="搜索圈选区域内的小区">
-              <span class="btn-icon">🔍</span> 搜索小区
-            </button>
-          </div>
-          <div id="draw-status" class="status-text"></div>
-        </div>
-        <div style="margin-top: 6px;">
-          <button id="btn-help" class="btn btn-sm btn-secondary" title="使用帮助" style="width:100%">
-            <span class="btn-icon">❓</span> 帮助
-          </button>
-        </div>
+        <button id="btn-help" class="btn btn-sm btn-secondary" title="使用帮助" style="width:100%">
+          <span class="btn-icon">❓</span> 帮助
+        </button>
       </section>
 
       <!-- 搜索筛选区 -->
@@ -162,7 +142,12 @@
       <section id="community-section" class="panel-section panel-section-grow">
         <div class="section-header">
           <h3>🏘️ 小区列表</h3>
-          <span id="community-count" class="badge">0</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button id="btn-favorites" class="btn btn-sm btn-secondary" title="收藏夹">
+              ⭐ <span id="favorites-badge" class="badge" style="display:none;margin-left:2px;">0</span>
+            </button>
+            <span id="community-count" class="badge">0</span>
+          </div>
         </div>
         <div id="community-list" class="community-list">
           <div class="empty-state">
@@ -173,58 +158,18 @@
         </div>
       </section>
 
-      <!-- 评估报告面板 -->
-      <section id="evaluation-section" class="panel-section panel-section-grow hidden">
+      <!-- 收藏夹面板 -->
+      <section id="favorites-section" class="panel-section panel-section-grow hidden">
         <div class="section-header">
-          <h3>📊 风水评估报告</h3>
-          <button id="eval-back-btn" class="btn btn-sm btn-secondary">← 返回列表</button>
+          <h3>⭐ 收藏夹</h3>
+          <button id="favorites-close-btn" class="btn btn-sm btn-secondary">← 返回列表</button>
         </div>
-        <div id="evaluation-content" class="evaluation-content">
-          <!-- 动态填充 -->
-        </div>
-      </section>
-
-      <!-- 手动补充输入面板 -->
-      <section id="manual-input-section" class="panel-section panel-section-grow hidden">
-        <div class="section-header">
-          <h3>✏️ 手动补充信息</h3>
-        </div>
-        <div id="manual-input-content" class="section-content">
-          <div class="form-group">
-            <label>门朝向（度）</label>
-            <input type="number" id="input-door-direction" class="input-field" min="0" max="360" placeholder="用指南针测量，0=正北">
-            <small>例如：90=正东，180=正南，270=正西</small>
+        <div id="favorites-list" class="community-list">
+          <div class="empty-state">
+            <div class="empty-icon">⭐</div>
+            <p class="empty-text">收藏夹为空</p>
+            <p class="empty-hint">点击小区卡片上的 ⭐ 按钮收藏心仪的小区</p>
           </div>
-          <div class="form-group">
-            <label>入住年份</label>
-            <input type="number" id="input-move-year" class="input-field" min="2020" max="2030" placeholder="如 2026">
-          </div>
-          <div class="form-group">
-            <label>户主生肖</label>
-            <select id="input-zodiac" class="input-select">
-              <option value="">请选择</option>
-              <option value="鼠">鼠</option><option value="牛">牛</option><option value="虎">虎</option>
-              <option value="兔">兔</option><option value="龙">龙</option><option value="蛇">蛇</option>
-              <option value="马">马</option><option value="羊">羊</option><option value="猴">猴</option>
-              <option value="鸡">鸡</option><option value="狗">狗</option><option value="猪">猪</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>行业类型</label>
-            <select id="input-industry" class="input-select">
-              <option value="">请选择</option>
-              <option value="水">水（贸易/物流/旅游）</option>
-              <option value="木">木（教育/医疗/出版）</option>
-              <option value="火">火（餐饮/能源/互联网）</option>
-              <option value="土">土（房地产/建筑/农业）</option>
-              <option value="金">金（金融/法律/机械）</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>家庭成员生肖（可多选，逗号分隔）</label>
-            <input type="text" id="input-family-zodiac" class="input-field" placeholder="如：鼠,牛,虎">
-          </div>
-          <button id="btn-evaluate" class="btn btn-primary btn-full">🔮 开始风水评估</button>
         </div>
       </section>
 
@@ -391,12 +336,24 @@
 
   <!-- 风水规则数据（内联版，备用 file:// 协议） -->
   <script src="src/data/fengshui-rules.js"></script>
-  <!-- 应用核心模块 -->
-  <script src="src/js/app.js?v=24&_t=20260810D"></script>
-  <script src="src/js/fengshui-engine.js?v=10"></script>
-  <script src="src/js/map-search.js?v=12"></script>
-  <script src="src/js/surrounding-analysis.js?v=10"></script>
-  <script src="src/js/checklist.js?v=10"></script>
+  <!-- 应用核心模块（动态加载，强制刷新缓存） -->
+  <script type="text/javascript">
+    (function() {
+      var cb = '_nocache=' + Date.now();
+      var scripts = [
+        'src/js/app.js?v=42',
+        'src/js/fengshui-engine.js?v=10',
+        'src/js/map-search.js?v=13',
+        'src/js/surrounding-analysis.js?v=10',
+        'src/js/checklist.js?v=10',
+        'src/js/compass.js?v=19',
+        'src/js/favorites.js?v=1'
+      ];
+      scripts.forEach(function(src) {
+        document.write('<script src="' + src + '&' + cb + '"><\/script>');
+      });
+    })();
+  </script>
 
   <!-- 启动应用 -->
   <script type="text/javascript">
