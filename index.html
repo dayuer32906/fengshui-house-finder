@@ -39,13 +39,13 @@
   <main id="app-main">
     <!-- 左侧面板 -->
     <aside id="left-panel">
-      <!-- API Key 配置区（可折叠） -->
-      <section id="api-key-section" class="panel-section" style="display:none">
+      <!-- API Key 配置区（默认折叠，地图失败时自动展开） -->
+      <section id="api-key-section" class="panel-section">
         <div class="section-header collapsible" data-target="api-key-content">
           <h3>🔑 API Key 配置</h3>
           <span class="collapse-icon">▼</span>
         </div>
-        <div id="api-key-content" class="section-content">
+        <div id="api-key-content" class="section-content" style="display:none">
           <p class="hint-text">
             请先前往 <a href="https://lbs.amap.com/" target="_blank" rel="noopener">高德开放平台</a> 注册并获取免费 API Key。
           </p>
@@ -87,6 +87,12 @@
       <section id="action-section" class="panel-section">
         <button id="btn-help" class="btn btn-sm btn-secondary" title="使用帮助" style="width:100%">
           <span class="btn-icon">❓</span> 帮助
+        </button>
+        <button id="btn-diagnose" class="btn btn-sm btn-secondary" title="地图诊断" style="width:100%; margin-top:6px;">
+          <span class="btn-icon">🔧</span> 地图诊断
+        </button>
+        <button id="btn-test-jump" class="btn btn-sm btn-secondary" title="测试跳转" style="width:100%; margin-top:6px;">
+          <span class="btn-icon">🎯</span> 测试跳转
         </button>
       </section>
 
@@ -279,8 +285,9 @@
       <!-- 无API Key时的占位提示 -->
       <div id="map-placeholder" class="map-placeholder hidden">
         <div class="map-placeholder-icon">🗺️</div>
-        <h3>地图未加载</h3>
-        <p>请在左侧配置高德地图 JS API Key，然后点击「保存」按钮加载地图。</p>
+        <h3 id="map-placeholder-title">地图未加载</h3>
+        <p id="map-placeholder-desc">请在左侧配置高德地图 JS API Key，然后点击「保存」按钮加载地图。</p>
+        <button id="map-placeholder-btn" class="btn btn-primary" style="margin-top:16px;display:none;">🔑 去配置 API Key</button>
         <p style="margin-top:12px;font-size:11px;">💡 免费注册即可获取，日配额5000次</p>
       </div>
       <!-- 评估报告弹出面板 -->
@@ -315,7 +322,7 @@
         }
         // 配置安全密钥（高德 JS API v2.0 要求）
         // 安全密钥从 API 响应中提取，或由用户提供
-        var scode = securityCode || '49c515654fe3a5cbeb642a16740093bb';
+        var scode = securityCode || 'b852494ed009e36a5f919cc8588af584';
         window._AMapSecurityConfig = {
           securityJsCode: scode
         };
@@ -336,18 +343,29 @@
 
   <!-- 风水规则数据（内联版，备用 file:// 协议） -->
   <script src="src/data/fengshui-rules.js"></script>
+
+  <!-- V7.5 管理后台入口 -->
+  <div style="text-align:center;padding:12px 0;background:#f5f5f5;border-top:1px solid #eee;">
+    <a href="admin.html" style="display:inline-block;padding:8px 20px;background:#2c3e50;color:#fff;border-radius:4px;text-decoration:none;font-size:13px;">
+      ⚙ 管理后台
+    </a>
+    <span style="display:block;margin-top:4px;font-size:11px;color:#999;">V7.x - 评估记录 / 收藏管理 / 健康检查</span>
+  </div>
+
   <!-- 应用核心模块（动态加载，强制刷新缓存） -->
   <script type="text/javascript">
     (function() {
       var cb = '_nocache=' + Date.now();
       var scripts = [
-        'src/js/app.js?v=42',
+        'src/js/coord-guard.js?v=1',
+        'src/js/poi-service.js?v=1',
+        'src/js/app.js?v=82',
         'src/js/fengshui-engine.js?v=10',
-        'src/js/map-search.js?v=13',
-        'src/js/surrounding-analysis.js?v=10',
+        'src/js/map-search.js?v=15',
+        'src/js/surrounding-analysis.js?v=12',
         'src/js/checklist.js?v=10',
-        'src/js/compass.js?v=19',
-        'src/js/favorites.js?v=1'
+        'src/js/compass.js?v=24',
+        'src/js/favorites.js?v=2'
       ];
       scripts.forEach(function(src) {
         document.write('<script src="' + src + '&' + cb + '"><\/script>');

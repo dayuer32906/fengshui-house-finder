@@ -1,0 +1,18 @@
+# 大文件（超过 GitHub 100MB 限制）
+风水笔记_茹岚.docx
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.env
+venv/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store

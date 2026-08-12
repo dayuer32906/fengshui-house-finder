@@ -481,6 +481,14 @@ const MapSearch = {
     // 规范化数据
     const communities = uniquePois.map(poi => this._normalizeCommunity(poi));
 
+    // 计算每个小区到搜索中心的距离（公里）
+    var self = this;
+    communities.forEach(function(c) {
+      if (c.lng != null && c.lat != null && !isNaN(c.lng) && !isNaN(c.lat)) {
+        c.distanceKm = self._distanceBetween([c.lng, c.lat], center);
+      }
+    });
+
     // 更新全局状态
     window.FengShuiApp.state.communities = communities;
 
@@ -1062,17 +1070,26 @@ const MapSearch = {
 
   /**
    * 调整地图视野以包含所有标记
+   * V4.0：移除 V3.7 的 isFlying 锁（不是根因），改为：
+   *   1. 简单的 setFitView 调用（高德原子操作）
+   *   2. 配合 saveAndRestore 防止极端情况破坏
    * @private
    */
   _fitMapToMarkers() {
     const map = window.FengShuiApp.state.map;
     if (!map || this.markers.length === 0) return;
 
-    // 如果标记数量较多，用多边形范围代替逐个标记
-    if (this.markers.length > 10 && this.polygon) {
-      map.setFitView([this.polygon]);
-    } else {
-      map.setFitView(null, false, this.markers);
+    // V4.0 简化：直接 setFitView，不引入 isFlying 锁
+    // 高德 setFitView 是原子操作，正常情况不会破坏 center
+    try {
+      if (this.markers.length > 10 && this.polygon) {
+        map.setFitView([this.polygon]);
+      } else {
+        map.setFitView(null, false, this.markers);
+      }
+      console.log('[MapSearch] _fitMapToMarkers setFitView OK, 标记数=' + this.markers.length);
+    } catch(e) {
+      console.warn('[MapSearch] setFitView 失败:', e.message);
     }
   },
 

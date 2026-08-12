@@ -1,7 +1,9 @@
 /**
  * 风水找房 - 小区周边环境分析模块
  * 负责：周边道路、水体、建筑分析，为风水评估引擎提供输入数据
- * 版本：V1.0
+ * 版本：V1.2
+ *   - V6.0 BUG-05 修复：半径 500→1000m，关键词扩展
+ *   - V6.1 改造：analyzeBuildings 改为走 POIService，统一缓存/配额/后端探测
  *
  * 依赖：window.FengShuiApp（AppState + apiKey）、window.FengShuiEngine（方位计算）
  * 对外暴露：window.SurroundingAnalysis
@@ -64,103 +66,79 @@ const SurroundingAnalysis = {
 
   /**
    * 分析小区周边道路形态（反弓/顺弓/路冲）
-   * 使用高德 Web API 周边搜索获取道路 POI
+   * V6.1：委托给 POIService（统一缓存 + 配额保护 + 后端优先）
    * @param {number} communityLng - 小区经度
    * @param {number} communityLat - 小区纬度
-   * @param {string} apiKey - 高德 API Key
+   * @param {string} apiKey - 高德 API Key（V6.1 保留参数，实际由 POIService 内部读取）
    * @returns {Promise<Object>} 道路分析结果
    */
   async analyzeRoads(communityLng, communityLat, apiKey) {
-    if (!apiKey) {
-      console.warn('[SurroundingAnalysis] analyzeRoads: 缺少 apiKey');
+    // 防御性检查
+    if (!window.CoordGuard || !window.CoordGuard.isValidLngLat(communityLng, communityLat)) {
+      console.warn('[SurroundingAnalysis] analyzeRoads: 坐标非法');
       return { roads: [], hasShaQi: false, shaQiDetails: [] };
     }
 
-    const center = communityLng + ',' + communityLat;
-    const url = 'https://restapi.amap.com/v5/place/around'
-      + '?location=' + encodeURIComponent(center)
-      + '&keywords=道路'
-      + '&radius=500'
-      + '&offset=20'
-      + '&key=' + encodeURIComponent(apiKey);
-
-    try {
-      const response = await this._fetchWithTimeout(url, 8000);
-      if (!response.ok) {
-        console.warn('[SurroundingAnalysis] 道路搜索请求失败，HTTP:', response.status);
-        return { roads: [], hasShaQi: false, shaQiDetails: [] };
-      }
-
-      const data = await response.json();
-      if (data.status !== '1') {
-        console.warn('[SurroundingAnalysis] 道路搜索 API 返回错误:', data.info);
-        return { roads: [], hasShaQi: false, shaQiDetails: [] };
-      }
-
-      const pois = data.pois || [];
-      const roads = [];
-      const shaQiDetails = [];
-      let hasShaQi = false;
-
-      // 分析每条道路
-      for (const poi of pois) {
-        // 解析坐标：高德 API 返回 "lng,lat" 字符串
-        const locParts = poi.location ? poi.location.split(',') : [];
-        const roadLng = parseFloat(locParts[0]);
-        const roadLat = parseFloat(locParts[1]);
-
-        if (isNaN(roadLng) || isNaN(roadLat)) continue;
-
-        // 计算道路相对于小区的方位角
-        const bearing = this._getBearing(
-          [communityLng, communityLat],
-          [roadLng, roadLat]
-        );
-
-        // 计算距离
-        const distance = poi.distance || this._haversineDistance(
-          communityLng, communityLat, roadLng, roadLat
-        );
-
-        // 判断道路形态
-        const roadType = this._classifyRoadType(poi, bearing, distance);
-        const road = {
-          name: poi.name || '未知道路',
-          type: roadType,
-          points: [[roadLng, roadLat]],
-          distance: typeof distance === 'number' ? Math.round(distance) : 0,
-          bearing: Math.round(bearing),
-          address: poi.address || ''
-        };
-        roads.push(road);
-
-        // 检查是否有煞气
-        if (roadType === 'fanGong') {
-          hasShaQi = true;
-          shaQiDetails.push({
-            type: 'fanGongShui',
-            roadName: road.name,
-            description: '道路「' + road.name + '」呈反弓形，距小区约' + road.distance + '米，形成反弓煞',
-            severity: distance < 100 ? 'high' : 'medium'
-          });
-        } else if (roadType === 'luChong') {
-          hasShaQi = true;
-          shaQiDetails.push({
-            type: 'luChong',
-            roadName: road.name,
-            description: '道路「' + road.name + '」直冲小区，距小区约' + road.distance + '米，形成路冲煞',
-            severity: distance < 100 ? 'high' : 'medium'
-          });
-        }
-      }
-
-      console.log('[SurroundingAnalysis] 道路分析完成，共', roads.length, '条道路，煞气:', hasShaQi);
-      return { roads, hasShaQi, shaQiDetails };
-
-    } catch (err) {
-      console.error('[SurroundingAnalysis] 道路分析异常:', err);
+    // V6.1：统一走 POIService
+    let pois = [];
+    if (window.POIService && window.POIService.searchRoads) {
+      pois = await window.POIService.searchRoads(communityLng, communityLat, 1000);
+    } else {
+      console.warn('[SurroundingAnalysis] POIService 不可用，回退到直接 fetch');
       return { roads: [], hasShaQi: false, shaQiDetails: [] };
     }
+
+    const roads = [];
+    const shaQiDetails = [];
+    let hasShaQi = false;
+
+    // 分析每条道路
+    for (const poi of pois) {
+      const roadLng = parseFloat(poi.lng);
+      const roadLat = parseFloat(poi.lat);
+      if (isNaN(roadLng) || isNaN(roadLat)) continue;
+
+      const bearing = this._getBearing(
+        [communityLng, communityLat],
+        [roadLng, roadLat]
+      );
+
+      const distance = poi.distance_m || this._haversineDistance(
+        communityLng, communityLat, roadLng, roadLat
+      );
+
+      const roadType = this._classifyRoadType(poi, bearing, distance);
+      const road = {
+        name: poi.name || '未知道路',
+        type: roadType,
+        points: [[roadLng, roadLat]],
+        distance: typeof distance === 'number' ? Math.round(distance) : 0,
+        bearing: Math.round(bearing),
+        address: poi.address || ''
+      };
+      roads.push(road);
+
+      if (roadType === 'fanGong') {
+        hasShaQi = true;
+        shaQiDetails.push({
+          type: 'fanGongShui',
+          roadName: road.name,
+          description: '道路「' + road.name + '」呈反弓形，距小区约' + road.distance + '米，形成反弓煞',
+          severity: distance < 100 ? 'high' : 'medium'
+        });
+      } else if (roadType === 'luChong') {
+        hasShaQi = true;
+        shaQiDetails.push({
+          type: 'luChong',
+          roadName: road.name,
+          description: '道路「' + road.name + '」直冲小区，距小区约' + road.distance + '米，形成路冲煞',
+          severity: distance < 100 ? 'high' : 'medium'
+        });
+      }
+    }
+
+    console.log('[SurroundingAnalysis] 道路分析完成，共', roads.length, '条道路，煞气:', hasShaQi);
+    return { roads, hasShaQi, shaQiDetails };
   },
 
   /**
@@ -215,104 +193,81 @@ const SurroundingAnalysis = {
    * @returns {Promise<Object>} 水体分析结果
    */
   async analyzeWater(communityLng, communityLat, apiKey) {
-    if (!apiKey) {
-      console.warn('[SurroundingAnalysis] analyzeWater: 缺少 apiKey');
+    // V6.1：坐标校验 + 走 POIService
+    if (!window.CoordGuard || !window.CoordGuard.isValidLngLat(communityLng, communityLat)) {
+      console.warn('[SurroundingAnalysis] analyzeWater: 坐标非法');
+      return { waterBodies: [], zeroPositiveCheck: { zeroGodWater: false, positiveGodWater: false }, hasIssue: false };
+    }
+    let pois = [];
+    if (window.POIService && window.POIService.searchWater) {
+      pois = await window.POIService.searchWater(communityLng, communityLat, 1000);
+    } else {
+      console.warn('[SurroundingAnalysis] POIService 不可用');
       return { waterBodies: [], zeroPositiveCheck: { zeroGodWater: false, positiveGodWater: false }, hasIssue: false };
     }
 
-    const center = communityLng + ',' + communityLat;
-    const url = 'https://restapi.amap.com/v5/place/around'
-      + '?location=' + encodeURIComponent(center)
-      + '&keywords=河|湖|江|水'
-      + '&radius=1000'
-      + '&offset=20'
-      + '&key=' + encodeURIComponent(apiKey);
+    const waterBodies = [];
+    let hasZeroGodWater = false;
+    let hasPositiveGodWater = false;
+    let hasIssue = false;
 
-    try {
-      const response = await this._fetchWithTimeout(url, 8000);
-      if (!response.ok) {
-        console.warn('[SurroundingAnalysis] 水体搜索请求失败，HTTP:', response.status);
-        return { waterBodies: [], zeroPositiveCheck: { zeroGodWater: false, positiveGodWater: false }, hasIssue: false };
+    const engine = window.FengShuiEngine;
+
+    for (const poi of pois) {
+      const waterLng = parseFloat(poi.lng);
+      const waterLat = parseFloat(poi.lat);
+      if (isNaN(waterLng) || isNaN(waterLat)) continue;
+
+      const bearing = this._getBearing(
+        [communityLng, communityLat],
+        [waterLng, waterLat]
+      );
+
+      const distance = poi.distance_m || this._haversineDistance(
+        communityLng, communityLat, waterLng, waterLat
+      );
+
+      const name = (poi.name || '').toLowerCase();
+      let waterType = 'other';
+      if (name.includes('河') || name.includes('江') || name.includes('溪') || name.includes('沟')) {
+        waterType = 'river';
+      } else if (name.includes('湖') || name.includes('池') || name.includes('塘') || name.includes('潭')) {
+        waterType = 'lake';
+      } else if (name.includes('海') || name.includes('湾') || name.includes('港')) {
+        waterType = 'sea';
       }
 
-      const data = await response.json();
-      if (data.status !== '1') {
-        console.warn('[SurroundingAnalysis] 水体搜索 API 返回错误:', data.info);
-        return { waterBodies: [], zeroPositiveCheck: { zeroGodWater: false, positiveGodWater: false }, hasIssue: false };
+      let direction = '';
+      let trigram = '';
+      if (engine && engine.degreesToTrigram) {
+        const trigramInfo = engine.degreesToTrigram(bearing);
+        direction = trigramInfo.direction || '';
+        trigram = trigramInfo.trigram || '';
       }
 
-      const pois = data.pois || [];
-      const waterBodies = [];
-      let hasZeroGodWater = false;
-      let hasPositiveGodWater = false;
-      let hasIssue = false;
-
-      // 获取风水引擎（用于零正神判断）
-      const engine = window.FengShuiEngine;
-
-      for (const poi of pois) {
-        const locParts = poi.location ? poi.location.split(',') : [];
-        const waterLng = parseFloat(locParts[0]);
-        const waterLat = parseFloat(locParts[1]);
-
-        if (isNaN(waterLng) || isNaN(waterLat)) continue;
-
-        // 计算水体相对于小区的方位角
-        const bearing = this._getBearing(
-          [communityLng, communityLat],
-          [waterLng, waterLat]
-        );
-
-        // 计算距离
-        const distance = poi.distance || this._haversineDistance(
-          communityLng, communityLat, waterLng, waterLat
-        );
-
-        // 判断水体类型
-        const name = (poi.name || '').toLowerCase();
-        const address = (poi.address || '').toLowerCase();
-        let waterType = 'other';
-        if (name.includes('河') || name.includes('江') || name.includes('溪') || name.includes('沟')) {
-          waterType = 'river';
-        } else if (name.includes('湖') || name.includes('池') || name.includes('塘') || name.includes('潭')) {
-          waterType = 'lake';
-        } else if (name.includes('海') || name.includes('湾') || name.includes('港')) {
-          waterType = 'sea';
+      let zeroPositive = 'neutral';
+      if (engine && engine.checkZeroPositive) {
+        const zpInfo = engine.checkZeroPositive(bearing);
+        zeroPositive = zpInfo.type || 'neutral';
+        if (zeroPositive === 'zeroGod') {
+          hasZeroGodWater = true;
+        } else if (zeroPositive === 'positiveGod') {
+          hasPositiveGodWater = true;
         }
-
-        // 获取方位卦象信息
-        let direction = '';
-        let trigram = '';
-        if (engine && engine.degreesToTrigram) {
-          const trigramInfo = engine.degreesToTrigram(bearing);
-          direction = trigramInfo.direction || '';
-          trigram = trigramInfo.trigram || '';
-        }
-
-        // 零正神判断
-        let zeroPositive = 'neutral';
-        if (engine && engine.checkZeroPositive) {
-          const zpInfo = engine.checkZeroPositive(bearing);
-          zeroPositive = zpInfo.type || 'neutral';
-          if (zeroPositive === 'zeroGod') {
-            hasZeroGodWater = true;
-          } else if (zeroPositive === 'positiveGod') {
-            hasPositiveGodWater = true;
-          }
-        }
-
-        const waterBody = {
-          name: poi.name || '未知水体',
-          direction: direction,
-          trigram: trigram,
-          distance: typeof distance === 'number' ? Math.round(distance) : 0,
-          bearing: Math.round(bearing),
-          type: waterType,
-          zeroPositive: zeroPositive,
-          address: poi.address || ''
-        };
-        waterBodies.push(waterBody);
       }
+
+      const waterBody = {
+        name: poi.name || '未知水体',
+        direction: direction,
+        trigram: trigram,
+        distance: typeof distance === 'number' ? Math.round(distance) : 0,
+        bearing: Math.round(bearing),
+        type: waterType,
+        zeroPositive: zeroPositive,
+        address: poi.address || ''
+      };
+      waterBodies.push(waterBody);
+    }
 
       // 正神方见水为凶
       hasIssue = hasPositiveGodWater;
@@ -340,41 +295,30 @@ const SurroundingAnalysis = {
   /**
    * 分析周边建筑，用于青龙白虎关系判断
    * 根据门朝向将建筑分为左侧（青龙方）和右侧（白虎方）
+   * V6.1：委托给 POIService（统一缓存 + 配额保护 + 后端优先）
    * @param {number} communityLng - 小区经度
    * @param {number} communityLat - 小区纬度
    * @param {number} doorDirection - 门朝向度数（0-360，正北为0）
-   * @param {string} apiKey - 高德 API Key
+   * @param {string} apiKey - 高德 API Key（V6.1 保留参数，实际由 POIService 内部读取）
    * @returns {Promise<Object>} 建筑分析结果
    */
   async analyzeBuildings(communityLng, communityLat, doorDirection, apiKey) {
-    if (!apiKey) {
-      console.warn('[SurroundingAnalysis] analyzeBuildings: 缺少 apiKey');
+    // V6.1：坐标校验
+    if (!window.CoordGuard || !window.CoordGuard.isValidLngLat(communityLng, communityLat)) {
+      console.warn('[SurroundingAnalysis] analyzeBuildings: 坐标非法');
       return { leftBuildings: [], rightBuildings: [], dragonTiger: { dragonStronger: false, tigerStronger: false } };
     }
 
-    const center = communityLng + ',' + communityLat;
-    const url = 'https://restapi.amap.com/v5/place/around'
-      + '?location=' + encodeURIComponent(center)
-      + '&keywords=小区|住宅|大厦|楼'
-      + '&radius=500'
-      + '&offset=25'
-      + '&extensions=all'
-      + '&key=' + encodeURIComponent(apiKey);
+    // V6.1：统一走 POIService
+    let pois = [];
+    if (window.POIService && window.POIService.searchBuildings) {
+      pois = await window.POIService.searchBuildings(communityLng, communityLat, 1000);
+    } else {
+      console.warn('[SurroundingAnalysis] POIService 不可用，回退失败');
+      return { leftBuildings: [], rightBuildings: [], dragonTiger: { dragonStronger: false, tigerStronger: false } };
+    }
 
     try {
-      const response = await this._fetchWithTimeout(url, 8000);
-      if (!response.ok) {
-        console.warn('[SurroundingAnalysis] 建筑搜索请求失败，HTTP:', response.status);
-        return { leftBuildings: [], rightBuildings: [], dragonTiger: { dragonStronger: false, tigerStronger: false } };
-      }
-
-      const data = await response.json();
-      if (data.status !== '1') {
-        console.warn('[SurroundingAnalysis] 建筑搜索 API 返回错误:', data.info);
-        return { leftBuildings: [], rightBuildings: [], dragonTiger: { dragonStronger: false, tigerStronger: false } };
-      }
-
-      const pois = data.pois || [];
       const leftBuildings = [];
       const rightBuildings = [];
 
@@ -385,9 +329,9 @@ const SurroundingAnalysis = {
       const engine = window.FengShuiEngine;
 
       for (const poi of pois) {
-        const locParts = poi.location ? poi.location.split(',') : [];
-        const bldLng = parseFloat(locParts[0]);
-        const bldLat = parseFloat(locParts[1]);
+        // V6.1 POIService 返回统一结构 {lng, lat, ...}，不再 split('location')
+        const bldLng = parseFloat(poi.lng);
+        const bldLat = parseFloat(poi.lat);
 
         if (isNaN(bldLng) || isNaN(bldLat)) continue;
 
@@ -398,20 +342,15 @@ const SurroundingAnalysis = {
         );
 
         // 计算距离
-        const distance = poi.distance || this._haversineDistance(
+        const distance = poi.distance_m || this._haversineDistance(
           communityLng, communityLat, bldLng, bldLat
         );
 
         // 获取建筑高度信息
         let height = 0;
-        // 尝试从扩展信息中获取建筑高度
-        if (poi.biz_ext && poi.biz_ext.rating) {
-          // biz_ext 可能包含一些评分信息，但不一定有高度
-        }
-        // 从名称中粗略推断高度（如 "XX大厦" 通常较高）
         const name = (poi.name || '');
         if (name.includes('大厦') || name.includes('中心') || name.includes('广场')) {
-          height = 60; // 估算高层建筑约60米
+          height = 60;
         } else if (name.includes('高层') || name.includes('公寓')) {
           height = 45;
         } else if (name.includes('住宅') || name.includes('小区') || name.includes('花园')) {
@@ -419,7 +358,7 @@ const SurroundingAnalysis = {
         } else if (name.includes('别墅') || name.includes('洋房')) {
           height = 12;
         } else {
-          height = 20; // 默认中等高度
+          height = 20;
         }
 
         // 判断建筑在青龙方还是白虎方
@@ -430,7 +369,7 @@ const SurroundingAnalysis = {
           distance: typeof distance === 'number' ? Math.round(distance) : 0,
           bearing: Math.round(bearing),
           height: height,
-          type: poi.type || '',
+          type: poi.type || poi.category || '',
           address: poi.address || '',
           side: side
         };
@@ -440,7 +379,6 @@ const SurroundingAnalysis = {
         } else if (side === 'right') {
           rightBuildings.push(building);
         }
-        // 前方和后方的建筑不纳入青龙白虎判断，但保留在原始数据中（此处忽略）
       }
 
       // 判断青龙白虎关系

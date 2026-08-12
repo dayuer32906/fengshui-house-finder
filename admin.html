@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>风水找房 - 管理后台 V7.x</title>
+  <link rel="stylesheet" href="src/css/style.css">
+  <style>
+    /* 管理后台专用样式 */
+    body { background: #f5f5f5; padding: 0; margin: 0; }
+    .admin-header {
+      background: #2c3e50; color: #fff; padding: 16px 24px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .admin-header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    .admin-header .subtitle { font-size: 12px; opacity: 0.7; margin-left: 8px; }
+    .admin-header .btn-back {
+      background: #fff; color: #2c3e50; border: none; padding: 8px 16px;
+      border-radius: 4px; cursor: pointer; font-size: 14px; text-decoration: none;
+    }
+    .admin-header .btn-back:hover { background: #ecf0f1; }
+    .admin-container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+    .admin-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 16px; margin-bottom: 24px; }
+    .admin-card {
+      background: #fff; border-radius: 8px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    .admin-card h3 { margin: 0 0 8px 0; font-size: 14px; color: #666; }
+    .admin-card .stat-value { font-size: 36px; font-weight: 700; color: #2c3e50; }
+    .admin-card .stat-label { font-size: 12px; color: #999; margin-top: 4px; }
+    .admin-card.wide { grid-column: 1 / -1; }
+    .admin-section { margin-bottom: 24px; }
+    .admin-section h2 { font-size: 18px; color: #2c3e50; margin: 0 0 12px 0; padding-bottom: 8px; border-bottom: 2px solid #eee; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { background: #f8f9fa; text-align: left; padding: 10px 12px; font-weight: 600; color: #555; border-bottom: 2px solid #dee2e6; }
+    td { padding: 10px 12px; border-bottom: 1px solid #eee; }
+    tr:hover td { background: #f8f9fa; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+    .badge-green { background: #d4edda; color: #155724; }
+    .badge-red { background: #f8d7da; color: #721c24; }
+    .badge-yellow { background: #fff3cd; color: #856404; }
+    .badge-blue { background: #d1ecf1; color: #0c5460; }
+    .btn { display: inline-block; padding: 6px 14px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; }
+    .btn-danger { background: #e74c3c; color: #fff; }
+    .btn-danger:hover { background: #c0392b; }
+    .btn-primary { background: #3498db; color: #fff; }
+    .btn-primary:hover { background: #2980b9; }
+    .btn-sm { padding: 4px 10px; font-size: 11px; }
+    .pagination { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+    .pagination button { padding: 4px 12px; border: 1px solid #ddd; background: #fff; border-radius: 4px; cursor: pointer; }
+    .pagination button:disabled { opacity: 0.5; cursor: default; }
+    .pagination .page-info { font-size: 13px; color: #666; }
+    .loading { text-align: center; padding: 40px; color: #999; font-size: 14px; }
+    .error-msg { text-align: center; padding: 20px; color: #e74c3c; }
+    .empty-msg { text-align: center; padding: 20px; color: #999; }
+    .detail-section { margin-top: 12px; padding: 12px; background: #f8f9fa; border-radius: 4px; }
+    .detail-section h4 { margin: 0 0 8px 0; font-size: 14px; color: #333; }
+    .detail-section .detail-row { display: flex; gap: 16px; flex-wrap: wrap; }
+    .detail-section .detail-item { flex: 1; min-width: 120px; }
+    .detail-section .detail-item label { display: block; font-size: 11px; color: #888; }
+    .detail-section .detail-item span { font-size: 14px; color: #333; font-weight: 500; }
+    .health-row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .health-item { flex: 1; min-width: 150px; padding: 16px; background: #f8f9fa; border-radius: 6px; text-align: center; }
+    .health-item .status-icon { font-size: 24px; margin-bottom: 4px; }
+    .health-item .status-label { font-size: 12px; color: #888; }
+    .health-item .status-value { font-size: 16px; font-weight: 600; }
+    @media (max-width: 768px) {
+      .admin-grid { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="admin-header">
+    <div>
+      <h1>🏠 风水找房 管理后台 <span class="subtitle">V7.x</span></h1>
+    </div>
+    <a href="index.html" class="btn-back">← 返回主页面</a>
+  </div>
+
+  <div class="admin-container">
+    <!-- V7.1 系统概览 -->
+    <div class="admin-grid" id="stats-grid">
+      <div class="admin-card"><h3>评估记录</h3><div class="stat-value" id="stat-evaluations">-</div><div class="stat-label">小区风水评估总数</div></div>
+      <div class="admin-card"><h3>收藏记录</h3><div class="stat-value" id="stat-favorites">-</div><div class="stat-label">用户收藏小区总数</div></div>
+      <div class="admin-card"><h3>数据库状态</h3><div class="stat-value" id="stat-db" style="font-size:20px;">-</div><div class="stat-label">SQLite 连接状态</div></div>
+      <div class="admin-card"><h3>后端版本</h3><div class="stat-value" id="stat-version" style="font-size:20px;">-</div><div class="stat-label">当前运行版本</div></div>
+    </div>
+
+    <!-- V7.2 评估记录管理 -->
+    <div class="admin-section">
+      <h2>📋 评估记录管理</h2>
+      <div id="evaluations-content"><div class="loading">加载中...</div></div>
+    </div>
+
+    <!-- V7.3 收藏记录管理 -->
+    <div class="admin-section">
+      <h2>⭐ 收藏记录管理</h2>
+      <div style="margin-bottom:8px;">
+        <label>用户 ID：</label>
+        <input type="text" id="fav-user-id" value="default_user" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;width:200px;">
+        <button class="btn btn-primary btn-sm" onclick="loadFavorites()">查询</button>
+      </div>
+      <div id="favorites-content"><div class="empty-msg">请输入用户 ID 后查询</div></div>
+    </div>
+
+    <!-- V7.4 健康检查 -->
+    <div class="admin-section">
+      <h2>🔍 系统健康检查</h2>
+      <div id="health-content"><div class="loading">加载中...</div></div>
+    </div>
+  </div>
+
+  <script src="src/js/admin.js?v=1"></script>
+</body>
+</html>
